@@ -1,2 +1,4 @@
 **/*.txt
 **/_build
+.DS_Store
+**/*/target/
