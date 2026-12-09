@@ -5,114 +5,139 @@ use std::{
 
 use regex::Regex;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Pos {
     x: i32,
     y: i32,
 }
 
-#[derive(Debug)]
-enum ComputedFrom {
-    Exact(Pos),
+#[derive(Debug, Clone, Eq, PartialEq)]
+enum Operation {
+    AtPos(Pos),
     Offset(Pos, String),
     Between(String, String),
+    ReverseBetween(String, String),
 }
 
+#[derive(Debug, Clone, Eq, PartialEq)]
+struct Edge {
+    to: String,
+    operation: Operation,
+}
+
+// TODO: does not actually work for part 2 :(
 fn part1(input: &str) {
     let exact_location_re = Regex::new(r"(.*) is at (\d+),(\d+)").unwrap();
     let offset_re = Regex::new(r"(.*) is ([+-]\d+),([+-]\d+) from (.*)").unwrap();
     let between_re = Regex::new(r"(.*) is between (.*) and (.*)").unwrap();
 
-    let mut adjlist: HashMap<String, Vec<String>> = HashMap::new();
-    let mut num_incoming: HashMap<String, u32> = HashMap::new();
-    let mut operation: HashMap<String, ComputedFrom> = HashMap::new();
+    let mut adjlist: HashMap<String, Vec<Edge>> = HashMap::new();
 
-    let mut bfs: VecDeque<String> = VecDeque::new();
+    let mut bfs: VecDeque<Edge> = VecDeque::new();
 
     exact_location_re
         .captures_iter(input)
         .map(|c| c.extract())
         .for_each(|(_, [id, x, y])| {
-            operation.insert(
-                id.to_string(),
-                ComputedFrom::Exact(Pos {
+            bfs.push_back(Edge {
+                to: id.to_string(),
+                operation: Operation::AtPos(Pos {
                     x: x.parse::<i32>().unwrap(),
                     y: y.parse::<i32>().unwrap(),
                 }),
-            );
-            bfs.push_back(id.to_string());
+            });
         });
 
     offset_re
         .captures_iter(input)
         .map(|c| c.extract())
-        .for_each(|(_, [to, x, y, from])| {
-            operation.insert(
-                to.to_string(),
-                ComputedFrom::Offset(
-                    Pos {
-                        x: x.parse::<i32>().unwrap(),
-                        y: y.parse::<i32>().unwrap(),
-                    },
-                    from.to_string(),
-                ),
+        .for_each(|(_, [a, x, y, b])| {
+            let get_a_from_b_op = Operation::Offset(
+                Pos {
+                    x: x.parse::<i32>().unwrap(),
+                    y: y.parse::<i32>().unwrap(),
+                },
+                b.to_string(),
+            );
+            let get_b_from_a_op = Operation::Offset(
+                Pos {
+                    x: -x.parse::<i32>().unwrap(),
+                    y: -y.parse::<i32>().unwrap(),
+                },
+                a.to_string(),
             );
 
-            num_incoming
-                .entry(to.to_string())
-                .and_modify(|e| *e += 1)
-                .or_insert(1);
-
-            adjlist
-                .entry(from.to_string())
-                .and_modify(|e| (*e).push(to.to_string()))
-                .or_insert(vec![to.to_string()]);
+            adjlist.entry(b.to_string()).or_default().push(Edge {
+                to: a.to_string(),
+                operation: get_a_from_b_op,
+            });
+            adjlist.entry(a.to_string()).or_default().push(Edge {
+                to: b.to_string(),
+                operation: get_b_from_a_op,
+            });
         });
 
     between_re
         .captures_iter(input)
         .map(|c| c.extract())
-        .for_each(|(_, [to, a, b])| {
-            if operation.contains_key(to) {
-                return;
-            }
+        .for_each(|(_, [midpoint, a, b])| {
+            let midpoint_op = Operation::Between(a.to_string(), b.to_string());
+            let midpoint_to_a = Operation::ReverseBetween(b.to_string(), midpoint.to_string());
+            let midpoint_to_b = Operation::ReverseBetween(a.to_string(), midpoint.to_string());
 
-            operation.insert(
-                to.to_string(),
-                ComputedFrom::Between(a.to_string(), b.to_string()),
-            );
-
-            num_incoming
-                .entry(to.to_string())
-                .and_modify(|e| *e += 2)
-                .or_insert(2);
-
+            adjlist.entry(a.to_string()).or_default().extend(vec![
+                Edge {
+                    to: midpoint.to_string(),
+                    operation: midpoint_op.clone(),
+                },
+                Edge {
+                    to: b.to_string(),
+                    operation: midpoint_to_b.clone(),
+                },
+            ]);
+            adjlist.entry(b.to_string()).or_default().extend(vec![
+                Edge {
+                    to: midpoint.to_string(),
+                    operation: midpoint_op,
+                },
+                Edge {
+                    to: a.to_string(),
+                    operation: midpoint_to_a.clone(),
+                },
+            ]);
             adjlist
-                .entry(a.to_string())
-                .and_modify(|e| (*e).push(to.to_string()))
-                .or_insert(vec![to.to_string()]);
-            adjlist
-                .entry(b.to_string())
-                .and_modify(|e| (*e).push(to.to_string()))
-                .or_insert(vec![to.to_string()]);
+                .entry(midpoint.to_string())
+                .or_default()
+                .extend(vec![
+                    Edge {
+                        to: a.to_string(),
+                        operation: midpoint_to_a,
+                    },
+                    Edge {
+                        to: b.to_string(),
+                        operation: midpoint_to_b,
+                    },
+                ]);
         });
 
     let mut locations: HashMap<String, Pos> = HashMap::new();
-    while let Some(front) = bfs.pop_front() {
-        println!("visitng {}", front);
+    while let Some(Edge {
+        to: visiting,
+        operation: op,
+    }) = bfs.pop_front()
+    {
         locations.insert(
-            front.clone(),
-            match &operation[&front] {
-                ComputedFrom::Exact(pos) => *pos,
-                ComputedFrom::Offset(offset, from) => {
+            visiting.clone(),
+            match &op {
+                Operation::AtPos(pos) => *pos,
+                Operation::Offset(offset, from) => {
                     let from_pos = &locations[from];
                     Pos {
                         x: from_pos.x + offset.x,
                         y: from_pos.y + offset.y,
                     }
                 }
-                ComputedFrom::Between(btw1, btw2) => {
-                    println!("btw {} {}", btw1, btw2);
+                Operation::Between(btw1, btw2) => {
                     let pos1 = &locations[btw1];
                     let pos2 = &locations[btw2];
 
@@ -121,24 +146,42 @@ fn part1(input: &str) {
                         y: (pos1.y + pos2.y) / 2,
                     }
                 }
+                Operation::ReverseBetween(other, midpoint) => {
+                    let midpoint_pos = &locations[midpoint];
+                    let other_pos = &locations[other];
+                    Pos {
+                        x: 2 * midpoint_pos.x - other_pos.x,
+                        y: 2 * midpoint_pos.y - other_pos.y,
+                    }
+                }
             },
         );
 
         adjlist
-            .get(&front)
-            .unwrap_or(&Vec::new())
+            .get(&visiting)
+            .unwrap_or(&Vec::default())
             .iter()
             .for_each(|neighbor| {
-                num_incoming.entry(neighbor.clone()).and_modify(|e| *e -= 1);
+                if locations.contains_key(&neighbor.to) {
+                    return;
+                }
 
-                if num_incoming[neighbor] == 0 {
+                // println!("{:?}", neighbor);
+                let is_computable = match &neighbor.operation {
+                    Operation::AtPos(_) => panic!("how?"),
+                    Operation::Offset(_, from) => locations.contains_key(from),
+                    Operation::Between(a, b) | Operation::ReverseBetween(a, b) => {
+                        locations.contains_key(a) && locations.contains_key(b)
+                    }
+                };
+
+                if is_computable {
                     bfs.push_back(neighbor.clone());
                 }
             })
     }
 
     println!("{:?}", locations["SHOVEL"]);
-    println!("{:?}", locations["PHP"]);
 }
 
 fn main() {
