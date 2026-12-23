@@ -1,44 +1,28 @@
-use std::{collections::HashMap, io::stdin, ops::Sub};
+use std::{io::stdin, ops::Sub};
 
 use regex::Regex;
 
-fn part_1(input: &str) {
-    let re = Regex::new(r"Seed: (\S+)\sPassword start: (\d+)\sPassword length: (\d+)").unwrap();
-
-    let (seed, start, length) = re
-        .captures_iter(input)
-        .map(|c| c.extract())
-        .map(|(_, [seed, start, length])| {
-            (
-                seed,
-                start.parse::<usize>().unwrap() - 1,
-                length.parse::<usize>().unwrap(),
-            )
-        })
-        .next()
-        .unwrap();
-
-    let mut str = seed.to_string();
-    let mut n = 0;
-    while str.len() < start + length {
-        str.push_str(
-            &str.chars()
-                .skip(n)
-                .take(n + 1)
-                .collect::<String>()
-                .chars()
-                .rev()
-                .collect::<String>(),
-        );
-        n += 1;
-    }
-
-    println!(
-        "{}",
-        str.chars().skip(start).take(length).collect::<String>()
-    );
-}
-
+// calculates a passcode given some seed, and then a start and length of that passcode
+//
+// The idea behind this algorithm is that given some range of string [start, start + len),
+// then that range must have come from some prior part of the string. How do we find where
+// it came from?
+//
+// Because we add strings of length 1, 2, 3, and so on, the length of the string will be
+// seed.len() + 1 + 2 + 3 + 4 + ...; thus, if I ask for the string that starts at seeds.len() + 1 + 2,
+// I am asking for the first character of the string generated from the n=2 expansion. Now how do
+// you compute the expansion that it came from?
+//
+// Given the index k, we want to find an n such that k = seeds.len() + n * (n + 1) / 2. The second
+// half of the term comes from the common formula to find the sum of numbers from 1..n. This can
+// be solved for with the quadratic equation.
+//
+// We can then perform this algorithm recursively, with the base cases being segments that are composed
+// of part of the seed.
+//
+// The algorithm works on the unit of added segments, and a string of len can be composed of
+// multiple segments. This leads to some math with having to build up the right segments, but
+// that's not needed to understand the core idea
 fn calc_passcode(seed: &str, start: usize, len: usize) -> String {
     let mut str = if start < seed.len() {
         seed[start..(start + len).min(seed.len())].to_string()
