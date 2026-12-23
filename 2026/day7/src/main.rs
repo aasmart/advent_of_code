@@ -1,8 +1,10 @@
 use std::{
     collections::{HashMap, VecDeque},
     io::stdin,
+    ops::{self, AddAssign, Neg},
 };
 
+use fraction::{Fraction, Zero};
 use regex::Regex;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,8 +27,7 @@ struct Edge {
     operation: Operation,
 }
 
-// TODO: does not actually work for part 2 :(
-fn part1(input: &str) {
+fn part1(input: &str, solve_for: &str) {
     let exact_location_re = Regex::new(r"(.*) is at (\d+),(\d+)").unwrap();
     let offset_re = Regex::new(r"(.*) is ([+-]\d+),([+-]\d+) from (.*)").unwrap();
     let between_re = Regex::new(r"(.*) is between (.*) and (.*)").unwrap();
@@ -181,7 +182,195 @@ fn part1(input: &str) {
             })
     }
 
-    println!("{:?}", locations["SHOVEL"]);
+    if let Some(pos) = locations.get(solve_for) {
+        println!("{:?}", pos);
+    } else {
+        println!("could not find {}", solve_for);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FracPos {
+    x: Fraction,
+    y: Fraction,
+}
+
+impl ops::AddAssign for FracPos {
+    fn add_assign(&mut self, rhs: FracPos) {
+        self.x += rhs.x;
+        self.y += rhs.y;
+    }
+}
+
+impl ops::Div<Fraction> for FracPos {
+    type Output = FracPos;
+
+    fn div(self, rhs: Fraction) -> Self::Output {
+        Self {
+            x: self.x / rhs,
+            y: self.y / rhs,
+        }
+    }
+}
+
+impl ops::Mul<Fraction> for FracPos {
+    type Output = FracPos;
+
+    fn mul(self, rhs: Fraction) -> Self::Output {
+        Self {
+            x: self.x * rhs,
+            y: self.y * rhs,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Row {
+    a: HashMap<String, Fraction>,
+    b: FracPos,
+}
+
+fn part2(input: &str, solve_for: &str) {
+    let exact_location_re = Regex::new(r"(.*) is at (\d+),(\d+)").unwrap();
+    let offset_re = Regex::new(r"(.*) is ([+-]\d+),([+-]\d+) from (.*)").unwrap();
+    let between_re = Regex::new(r"(.*) is between (.*) and (.*)").unwrap();
+
+    let mut matrix = input
+        .lines()
+        .map(|line| {
+            if let Some(capture) = exact_location_re.captures(line) {
+                // x = n ==> x = n
+                Row {
+                    a: HashMap::from([(
+                        capture.get(1).unwrap().as_str().to_string(),
+                        Fraction::from(1),
+                    )]),
+                    b: FracPos {
+                        x: Fraction::from(capture.get(2).unwrap().as_str().parse::<i32>().unwrap()),
+                        y: Fraction::from(capture.get(3).unwrap().as_str().parse::<i32>().unwrap()),
+                    },
+                }
+            } else if let Some(capture) = offset_re.captures(line) {
+                // x = n + y ==> x - y = n
+                Row {
+                    a: HashMap::from([
+                        (
+                            capture.get(1).unwrap().as_str().to_string(),
+                            Fraction::from(1),
+                        ),
+                        (
+                            capture.get(4).unwrap().as_str().to_string(),
+                            Fraction::from(-1),
+                        ),
+                    ]),
+                    b: FracPos {
+                        x: Fraction::from(capture.get(2).unwrap().as_str().parse::<i32>().unwrap()),
+                        y: Fraction::from(capture.get(3).unwrap().as_str().parse::<i32>().unwrap()),
+                    },
+                }
+            } else if let Some(capture) = between_re.captures(line) {
+                // x = (y + z) / 2 ==> 2x - y - z = 0
+                Row {
+                    a: HashMap::from([
+                        (
+                            capture.get(1).unwrap().as_str().to_string(),
+                            Fraction::from(2),
+                        ),
+                        (
+                            capture.get(2).unwrap().as_str().to_string(),
+                            Fraction::from(-1),
+                        ),
+                        (
+                            capture.get(3).unwrap().as_str().to_string(),
+                            Fraction::from(-1),
+                        ),
+                    ]),
+                    b: FracPos {
+                        x: Fraction::from(0),
+                        y: Fraction::from(0),
+                    },
+                }
+            } else {
+                panic!("invalid input line");
+            }
+        })
+        .collect::<Vec<_>>();
+
+    // gives the row that has the solution to this variable
+    let mut row_with_sol_for_var: HashMap<String, usize> = HashMap::new();
+
+    // implements a basic row-reduced echelon solver
+    // essentially, each iteration, we inspect the current row, and pick any column that
+    // is non-zero. By picking that column, we hold the invariant: "this row MUST have the
+    // solution to the column's respective variable"
+    //
+    // Every other row has this column zeroed out. It's now impossible for any other row
+    // to have a non-zero value in this column. This is true because we do not pick the only
+    // row with a non-zero value in this column ever again!
+    //
+    // Consequently, the algorithm just chooses columns to zero-out in arbitrary order, since
+    // once zeroed, a row will stay zero
+    for i in 0..(matrix.len()) {
+        // pick a column in the current row that is non-zero. We want to then
+        // make every other row in the column have a value of zero for this
+        // variable
+        let curr_row = matrix[i].clone();
+        let col = curr_row.a.iter().find(|(_, val)| **val != Fraction::zero());
+        if col.is_none() {
+            continue;
+        }
+
+        let (zeroing_col_var_name, zeroing_col_val) = col.unwrap();
+        row_with_sol_for_var.insert(zeroing_col_var_name.clone(), i);
+
+        // now, we need to zero out the column across all the other rows
+        matrix
+            .iter_mut()
+            .enumerate()
+            .for_each(|(j, row_to_zero_out)| {
+                if i == j {
+                    return;
+                }
+
+                let other_row_col_val = row_to_zero_out.a.get(zeroing_col_var_name);
+                if other_row_col_val.is_none() {
+                    return;
+                }
+
+                let other_row_col_val = other_row_col_val.unwrap();
+
+                let add_curr_row_by_factor = (other_row_col_val / zeroing_col_val).neg();
+
+                // add each of the CURRENT row's columns to the other row's
+                // columns, muliplied by the factor we need to zero out
+                // current row's selected column
+                curr_row.a.iter().for_each(|(curr_row_col, curr_row_val)| {
+                    row_to_zero_out
+                        .a
+                        .entry(curr_row_col.clone())
+                        .or_default()
+                        .add_assign(add_curr_row_by_factor * *curr_row_val);
+                });
+                row_to_zero_out
+                    .b
+                    .add_assign(curr_row.b * add_curr_row_by_factor);
+            })
+    }
+
+    if !row_with_sol_for_var.contains_key(solve_for) {
+        println!("could not solve for {}", solve_for);
+        return;
+    }
+
+    // the solver does not make sure every column has a "1" in it, only that
+    // it is the only non-zero column. Thus, we need to look up the variable
+    // and quickly solve for it
+    let row_with_sol = &matrix[row_with_sol_for_var[solve_for]];
+    let sol = row_with_sol.b / row_with_sol.a[solve_for];
+
+    let x: f32 = sol.x.try_into().unwrap();
+    let y: f32 = sol.y.try_into().unwrap();
+    println!("{},{}", x, y);
 }
 
 fn main() {
@@ -191,5 +380,6 @@ fn main() {
         .collect::<Vec<_>>()
         .join("\n");
 
-    part1(&input);
+    part1(&input, "SHOVEL");
+    part2(&input, "X");
 }
