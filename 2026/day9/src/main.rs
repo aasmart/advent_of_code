@@ -71,7 +71,7 @@ fn reverse_direction(dir: &Direction) -> Direction {
     }
 }
 
-fn follow_tile_in_dir(dir: &Direction, tile_typ: char) -> Option<Direction> {
+fn follow_tile_in_direction(dir: &Direction, tile_typ: char) -> Option<Direction> {
     match tile_typ {
         'F' => match *dir {
             UP => Some(RIGHT),
@@ -132,6 +132,17 @@ fn compute_total_fabrication_time(grid: &[Vec<Tile>]) -> u64 {
     total_score
 }
 
+/*
+ * Determines the set of all tiles that could occupy a given position based
+ * on the current state of the grid.
+ *
+ * A tile is a candidate if it connects to all its neighbors, where empty
+ * neighbors are considered valid connections
+ *
+ * Thus, only one candidate exists in the following cases:
+ * 1. two neighbors do not have connections to this position
+ * 2. two neighbors have connections to this positions
+ */
 fn get_tile_candidates_for_pos(pos: &Pos, grid: &[Vec<Tile>]) -> Vec<char> {
     MOVEMENT_TILES
         .iter()
@@ -139,16 +150,17 @@ fn get_tile_candidates_for_pos(pos: &Pos, grid: &[Vec<Tile>]) -> Vec<char> {
         .filter(|tile_typ_candidate| {
             ALL_DIRS.iter().all(|dir| {
                 let neighbor = pos.move_in_dir_within_grid(*dir, grid);
-                if follow_tile_in_dir(&reverse_direction(dir), *tile_typ_candidate).is_some() {
+                if follow_tile_in_direction(&reverse_direction(dir), *tile_typ_candidate).is_some()
+                {
                     neighbor.is_some_and(|neighbor_pos| {
                         let neighbor_tile = neighbor_pos.index_into(grid);
                         is_empty(neighbor_tile)
-                            || follow_tile_in_dir(dir, neighbor_tile.typ).is_some()
+                            || follow_tile_in_direction(dir, neighbor_tile.typ).is_some()
                     })
                 } else {
                     neighbor.is_none_or(|neighbor_pos| {
                         let neighbor_tile = neighbor_pos.index_into(grid);
-                        follow_tile_in_dir(dir, neighbor_tile.typ).is_none()
+                        follow_tile_in_direction(dir, neighbor_tile.typ).is_none()
                     })
                 }
             })
@@ -241,23 +253,35 @@ impl UnionFind {
     }
 }
 
-fn get_pos_of_neighbors_that_connect_to_tile(
-    tile_typ: char,
-    pos: &Pos,
-    grid: &[Vec<Tile>],
-) -> Vec<Pos> {
+/*
+ * gets a list of non-empty neighbors that have a connection with the given tile type
+ */
+fn get_connecting_neighbor_positions(tile_typ: char, pos: &Pos, grid: &[Vec<Tile>]) -> Vec<Pos> {
     ALL_DIRS
         .iter()
         .filter_map(|dir| {
             pos.move_in_dir_within_grid(*dir, grid).filter(|pos| {
-                follow_tile_in_dir(&reverse_direction(dir), tile_typ).is_some()
-                    && follow_tile_in_dir(dir, pos.index_into(grid).typ).is_some()
+                follow_tile_in_direction(&reverse_direction(dir), tile_typ).is_some()
+                    && follow_tile_in_direction(dir, pos.index_into(grid).typ).is_some()
             })
         })
         .collect()
 }
 
-fn dfs_only_possible_tiles(
+/*
+ * Uses backtracking to fill in tiles of the grid that have exactly one tile that can
+ * be placed into that position.
+ *
+ *  This algorithm only performs backtracking in a local empty area up to some max depth. In
+ *  other words, it does not attempt to follow traces. While this means it cannot determine
+ *  some tiles, it's much faster as it does not have to backtrack through the full trace
+ *
+ * If this function returns false, then based on the grid, it forced the creation of a cycle,
+ * or there was no candidate tile for a position. In other words, the input is bad
+ *
+ * Also a returns a list of positions that were mutated by calling this function
+ */
+fn fill_valid_tiles(
     pos: &Pos,
     grid: &mut [Vec<Tile>],
     uf: &mut UnionFind,
@@ -271,16 +295,31 @@ fn dfs_only_possible_tiles(
         return (true, vec![]);
     }
 
+    // possible tiles is an upperbound on what tiles can be placed on this given positions
+    // if a tile is in this set, then it may or may not be a tile that can actually be placed
+    // in this position
+    //
+    // however, if a tile is *NOT* in this set, then that tile can never be placed in this position
+    //
+    // further, if possible tiles is empty, then that means the grid, as it is, is invalid. Each
+    // empty cell in the grid must have some valid tile to fill it
+    //
+    // That leads to the following consequences:
+    // 1. if there is 1 possible tile, then that tile must be the only tile that can be placed on the
+    //    current position given the current grid
+    // 2. if empty, then the grid is invalid
+    //
+    // A candidate tile is then invalid if it introduces a cycle, or forces the introduction
+    // of a cycle elsewhere.
     let possible_tiles: Vec<_> = get_tile_candidates_for_pos(pos, grid)
         .into_iter()
         .filter(|tile_typ| {
+            // assume that this tile is the one we place
             pos.index_into_mut(grid).typ = *tile_typ;
-
-            let mut uf = uf.clone();
 
             // the tile candidate first needs to merge with its neighbors
             let connecting_neighbors_positions =
-                get_pos_of_neighbors_that_connect_to_tile(*tile_typ, pos, grid);
+                get_connecting_neighbor_positions(*tile_typ, pos, grid);
 
             // if this tile introduces a cycle (with the exception of it being the last
             // tile placed), then it is not a valid candidate
@@ -294,10 +333,15 @@ fn dfs_only_possible_tiles(
                 return false;
             }
 
+            // if the tile doesn't introduce a cycle, let's merge it with its neighbors
+            let mut uf = uf.clone();
             connecting_neighbors_positions
                 .iter()
                 .for_each(|n| uf.merge_segments(n, pos));
 
+            // now for each tile adjacent to the current tile, we want to make
+            // sure our tile choice is a valid one as well. We'll do this by
+            // backtracking on this function
             let valid_neighbor_positions: Vec<_> = ALL_DIRS
                 .iter()
                 .filter_map(|dir| pos.move_in_dir_within_grid(*dir, grid))
@@ -305,15 +349,14 @@ fn dfs_only_possible_tiles(
 
             let (ok, modified_positions) = valid_neighbor_positions
                 .iter()
-                .map(|neighbor_pos| {
-                    dfs_only_possible_tiles(neighbor_pos, grid, &mut uf, max_depth - 1)
-                })
+                .map(|neighbor_pos| fill_valid_tiles(neighbor_pos, grid, &mut uf, max_depth - 1))
                 .reduce(|(acc_ok, mut acc_modified_pos), (ok, modified)| {
                     acc_modified_pos.extend(modified);
                     (acc_ok && ok, acc_modified_pos)
                 })
                 .unwrap();
 
+            // revert any changes made by this backtrack
             modified_positions.iter().for_each(|pos| {
                 pos.index_into_mut(grid).typ = '.';
             });
@@ -323,11 +366,16 @@ fn dfs_only_possible_tiles(
         .collect();
 
     if possible_tiles.len() == 1 {
+        // if there's only one possible tile for this position,
+        // update the grid with it, and then see
+        // if any of the neighbors can now have their tiles
+        // determined
+
         let tile_typ = possible_tiles.first().unwrap();
         let tile = pos.index_into_mut(grid);
         tile.typ = *tile_typ;
 
-        get_pos_of_neighbors_that_connect_to_tile(*tile_typ, pos, grid)
+        get_connecting_neighbor_positions(*tile_typ, pos, grid)
             .iter()
             .for_each(|n| uf.merge_segments(n, pos));
 
@@ -337,7 +385,7 @@ fn dfs_only_possible_tiles(
             .collect();
         let (ok, mut modified) = valid_dirs
             .iter()
-            .map(|neighbor_pos| dfs_only_possible_tiles(neighbor_pos, grid, uf, max_depth))
+            .map(|neighbor_pos| fill_valid_tiles(neighbor_pos, grid, uf, max_depth))
             .reduce(|(acc_ok, mut acc_modified_pos), (ok, modified)| {
                 acc_modified_pos.extend(modified);
                 (acc_ok && ok, acc_modified_pos)
@@ -353,78 +401,99 @@ fn dfs_only_possible_tiles(
     }
 }
 
-fn dfs_speculative(
-    pos: Pos,
-    dir: &Direction,
-    grid: &mut Vec<Vec<Tile>>,
-    final_grid: &mut Vec<Vec<Tile>>,
-    uf: &mut UnionFind,
-) -> bool {
-    let (pos, dir) = if !pos.index_into(grid).is_empty() {
+/*
+ * walks the trace at a given position, going in the given direction.
+ *
+ * Assumes no cycle
+ *
+ * Returns the first empty square reached
+ */
+fn follow_trace(pos: Pos, dir: Direction, grid: &[Vec<Tile>]) -> (Pos, Direction) {
+    if !pos.index_into(grid).is_empty() {
         let mut tile = pos.index_into(grid);
         let mut pos = pos;
-        let mut dir = dir.to_owned();
-        while let Some(new_dir) = follow_tile_in_dir(&dir, tile.typ) {
-            let new_pos = pos.move_in_dir_within_grid(new_dir, grid);
+        let mut dir = dir;
+        while let Some(new_dir) = follow_tile_in_direction(&dir, tile.typ) {
+            let new_pos = pos
+                .move_in_dir_within_grid(new_dir, grid)
+                .expect("walked off the board");
 
-            if new_pos.is_none() {
-                return false;
-            }
-
-            (pos, dir) = (new_pos.unwrap(), new_dir);
+            (pos, dir) = (new_pos.to_owned(), new_dir);
             tile = pos.index_into(grid);
         }
         (pos, dir)
     } else {
         (pos, dir.to_owned())
-    };
+    }
+}
 
-    let possible_tiles: Vec<char> = get_tile_candidates_for_pos(&pos, grid);
+/*
+ * Performs a single backtrack along some initial trace. Attempts to fill in damaged (empty)
+ * traces with a candidate tile
+ *
+ * Returns true if the backtrack eventually reaches a point where it joins exactly
+ * two disjoint segments into one
+ */
+fn backtrack_complete_loop(
+    pos: Pos,
+    dir: &Direction,
+    backtrack_grid: &mut Vec<Vec<Tile>>,
+    uf: &mut UnionFind,
+) -> bool {
+    // if the current position is not empty, then we want to follow the trace until we
+    // reach an empty space
+    let (curr_pos, curr_dir) = follow_trace(pos, *dir, backtrack_grid);
 
-    for tile_candidate in possible_tiles {
-        pos.index_into_mut(grid).typ = tile_candidate;
-        pos.index_into_mut(final_grid).typ = tile_candidate;
+    let did_complete_loop = get_tile_candidates_for_pos(&curr_pos, backtrack_grid)
+        .into_iter()
+        .any(|tile_candidate| {
+            curr_pos.index_into_mut(backtrack_grid).typ = tile_candidate;
 
-        let connecting_neighbors: Vec<_> =
-            get_pos_of_neighbors_that_connect_to_tile(tile_candidate, &pos, grid);
+            let connecting_neighbors =
+                get_connecting_neighbor_positions(tile_candidate, &curr_pos, backtrack_grid);
 
-        if connecting_neighbors.len() == 2 {
-            if uf.num_disjoint_components == 2 {
-                pos.index_into_mut(grid).typ = '.';
-                return true;
-            } else if !uf.is_disjoint(&connecting_neighbors[0], &connecting_neighbors[1]) {
-                continue;
+            if connecting_neighbors.len() == 2 {
+                if uf.num_disjoint_components == 2 {
+                    // if we are connecting two segments, and these are the last two segments,
+                    // then this MUST close the loop. Thus, we have found our solution
+                    // and can finish the traversal
+                    return true;
+                } else if !uf.is_disjoint(&connecting_neighbors[0], &connecting_neighbors[1]) {
+                    return false;
+                }
             }
-        }
 
-        // actually copy now
-        let mut uf = uf.clone();
+            // now that we've confirmed it doesn't introduce a cycle, connect the
+            // candidate to its neighbors
+            let mut uf = uf.clone();
 
-        connecting_neighbors
-            .iter()
-            .for_each(|n| uf.merge_segments(n, &pos));
+            connecting_neighbors
+                .iter()
+                .for_each(|n| uf.merge_segments(n, &curr_pos));
 
-        let new_dir = follow_tile_in_dir(&dir, tile_candidate).unwrap();
-        if pos
-            .move_in_dir_within_grid(new_dir, grid)
-            .map(|new_pos| dfs_speculative(new_pos.clone(), &new_dir, grid, final_grid, &mut uf))
-            .is_some_and(|v| v)
-        {
-            pos.index_into_mut(grid).typ = '.';
-            return true;
-        };
+            // move to the next empty trace by following the trace
+            // we just placed down. Then, backtrack on that position
+            let new_dir = follow_tile_in_direction(&curr_dir, tile_candidate).unwrap();
+            curr_pos
+                .move_in_dir_within_grid(new_dir, backtrack_grid)
+                .map(|new_pos| {
+                    backtrack_complete_loop(new_pos.clone(), &new_dir, backtrack_grid, &mut uf)
+                })
+                .is_some_and(|v| v)
+        });
+
+    if !did_complete_loop {
+        curr_pos.index_into_mut(backtrack_grid).typ = '.';
     }
 
-    pos.index_into_mut(grid).typ = '.';
-
-    // visited.remove(&pos);
-    false
+    did_complete_loop
 }
 
 fn part_2(grid: &mut Vec<Vec<Tile>>) -> u64 {
     // first update the grid to have all tiles that can be trivially determined
     part_1(grid);
 
+    // add all traversable positions to disjoint set
     let grid_width = grid[0].len();
     let mut uf = UnionFind::new();
     for row_idx in 0..grid.len() {
@@ -437,47 +506,59 @@ fn part_2(grid: &mut Vec<Vec<Tile>>) -> u64 {
         }
     }
 
+    // neighboring segments that connect are merged
+    // in the disjoint set
     for row_idx in 0..grid.len() {
         for col_idx in 0..grid_width {
             let pos = Pos { row_idx, col_idx };
 
             let tile_typ = pos.index_into(grid).typ;
-            get_pos_of_neighbors_that_connect_to_tile(tile_typ, &pos, grid)
+            get_connecting_neighbor_positions(tile_typ, &pos, grid)
                 .iter()
                 .for_each(|neighbor| uf.merge_segments(&pos, neighbor))
         }
     }
 
-    // now try to fill in as many more tiles as we can
+    // now try to fill in as many tiles as we can inside the local pockets
+    // of the trace (look at the output of part1)
+    //
+    // this step is crucial to greatly cut down on the set of states the closed-loop backtracking
+    // needs to explore.
     for row_idx in 0..grid.len() {
         for col_idx in 0..grid_width {
             let pos = Pos { row_idx, col_idx };
-            dfs_only_possible_tiles(&pos, grid, &mut uf, 2);
+            fill_valid_tiles(&pos, grid, &mut uf, 2);
         }
     }
 
-    println!("searching...");
-
-    let mut final_grid = grid.to_vec();
-    let pos = Pos {
-        row_idx: 0,
-        col_idx: 0,
-    };
-    let tile = pos.index_into(grid);
-    let initial_direction = ALL_DIRS
+    if grid
         .iter()
-        .find(|dir| follow_tile_in_dir(dir, tile.typ).is_some())
-        .unwrap();
+        .any(|row| row.iter().any(|tile| tile.is_empty()))
+    {
+        // only perform closed loop backtracking if there are empty spaces left
+        // this step is necessary because the previous fill step is not able
+        // to handle loops that span multiple pockets in the grid
 
-    assert!(dfs_speculative(
-        pos.clone(),
-        initial_direction,
-        grid,
-        &mut final_grid,
-        &mut uf
-    ));
+        let pos = Pos {
+            row_idx: 0,
+            col_idx: 0,
+        };
 
-    let grid_view = final_grid
+        let tile = pos.index_into(grid);
+        let initial_direction = ALL_DIRS
+            .iter()
+            .find(|dir| follow_tile_in_direction(dir, tile.typ).is_some())
+            .unwrap();
+
+        assert!(backtrack_complete_loop(
+            pos.clone(),
+            initial_direction,
+            grid,
+            &mut uf
+        ));
+    }
+
+    let grid_view = grid
         .iter()
         .map(|row| row.iter().map(|tile| tile.typ).collect())
         .collect::<Vec<String>>()
@@ -485,7 +566,7 @@ fn part_2(grid: &mut Vec<Vec<Tile>>) -> u64 {
 
     println!("{}", grid_view);
 
-    compute_total_fabrication_time(&final_grid)
+    compute_total_fabrication_time(grid)
 }
 
 fn main() {
@@ -502,5 +583,5 @@ fn main() {
 
     // println!("{}", part_1(&mut grid));
 
-    println!("{}", part_2(&mut grid));
+    println!("printing cost: {}", part_2(&mut grid));
 }
