@@ -1,10 +1,5 @@
 use core::panic;
-use std::{
-    collections::{HashMap, HashSet},
-    iter::Cycle,
-    thread::sleep,
-    time::Duration,
-};
+use std::collections::{HashMap, HashSet};
 
 type Direction = (isize, isize);
 const DOWN: Direction = (1, 0);
@@ -242,9 +237,18 @@ fn get_valid_tiles_for_pos(pos: &Pos, grid: &[Vec<Tile>]) -> Vec<char> {
         .collect()
 }
 
-fn dfs_pt2(pos: &Pos, grid: &mut [Vec<Tile>], uf: &mut UnionFind) {
+fn dfs_pt2(
+    pos: &Pos,
+    grid: &mut [Vec<Tile>],
+    uf: &mut UnionFind,
+    depth: usize,
+) -> (bool, Vec<Pos>) {
+    if depth == 0 {
+        return (true, vec![]);
+    }
+
     if !is_empty(pos.index_into(grid)) {
-        return;
+        return (true, vec![]);
     }
 
     let possible_tiles: Vec<_> = get_valid_tiles_for_pos(pos, grid)
@@ -274,58 +278,30 @@ fn dfs_pt2(pos: &Pos, grid: &mut [Vec<Tile>], uf: &mut UnionFind) {
                 .iter()
                 .for_each(|n| uf.merge_segments(n, pos));
 
-            ALL_DIRS
+            let valid_dirs: Vec<_> = ALL_DIRS
                 .iter()
                 .filter_map(|dir| pos.move_in_dir_within_grid(*dir, grid))
-                .all(|neighbor_pos| {
-                    if !neighbor_pos.index_into(grid).is_empty() {
-                        return true;
-                    }
-
-                    get_valid_tiles_for_pos(&neighbor_pos, grid)
-                        .iter()
-                        .all(|neighbor_tile| {
-                            let connecting_neighbors: Vec<_> = ALL_DIRS
-                                .iter()
-                                .filter_map(|dir| {
-                                    neighbor_pos.move_in_dir_within_grid(*dir, grid).filter(
-                                        |neighbor_neighbor_pos| {
-                                            follow_tile_in_dir(
-                                                &reverse_direction(dir),
-                                                *neighbor_tile,
-                                            )
-                                            .is_some()
-                                                && follow_tile_in_dir(
-                                                    dir,
-                                                    neighbor_neighbor_pos.index_into(grid).typ,
-                                                )
-                                                .is_some()
-                                        },
-                                    )
-                                })
-                                .collect();
-
-                            if uf.num_components > 2
-                                && connecting_neighbors.len() == 2
-                                && uf.find(&connecting_neighbors[0])
-                                    == uf.find(&connecting_neighbors[1])
-                            {
-                                return false;
-                            }
-
-                            if get_valid_tiles_for_pos(&neighbor_pos, grid).is_empty() {
-                                return false;
-                            }
-
-                            true
-                        })
+                .collect();
+            let (ok, modified) = valid_dirs
+                .iter()
+                .map(|neighbor_pos| dfs_pt2(neighbor_pos, grid, &mut uf, depth - 1))
+                .reduce(|(acc_ok, mut acc_modified_pos), (ok, modified)| {
+                    acc_modified_pos.extend(modified);
+                    (acc_ok && ok, acc_modified_pos)
                 })
+                .unwrap();
+
+            modified.iter().for_each(|pos| {
+                pos.index_into_mut(grid).typ = '.';
+            });
+
+            ok
         })
         .collect();
 
     if possible_tiles.len() == 1 {
-        let tile = pos.index_into_mut(grid);
         let tile_typ = possible_tiles.first().unwrap();
+        let tile = pos.index_into_mut(grid);
         tile.typ = *tile_typ;
 
         let connecting_neighbors: Vec<_> = ALL_DIRS
@@ -346,14 +322,22 @@ fn dfs_pt2(pos: &Pos, grid: &mut [Vec<Tile>], uf: &mut UnionFind) {
             .iter()
             .filter_map(|dir| pos.move_in_dir_within_grid(*dir, grid))
             .collect();
-        valid_dirs
+        let (ok, mut modified) = valid_dirs
             .iter()
-            .for_each(|neighbor| dfs_pt2(neighbor, grid, uf));
+            .map(|neighbor_pos| dfs_pt2(neighbor_pos, grid, uf, depth))
+            .reduce(|(acc_ok, mut acc_modified_pos), (ok, modified)| {
+                acc_modified_pos.extend(modified);
+                (acc_ok && ok, acc_modified_pos)
+            })
+            .unwrap();
+
+        modified.push(pos.clone());
+
+        (ok, modified)
     } else {
         pos.index_into_mut(grid).typ = '.';
+        (!possible_tiles.is_empty(), vec![])
     }
-
-    assert!(!possible_tiles.is_empty());
 }
 
 fn dfs_specualitve(
@@ -499,7 +483,7 @@ fn part_2(grid: &mut Vec<Vec<Tile>>) -> u64 {
     for row_idx in 0..grid.len() {
         for col_idx in 0..grid_width {
             let pos = Pos { row_idx, col_idx };
-            dfs_pt2(&pos, grid, &mut uf);
+            dfs_pt2(&pos, grid, &mut uf, 2);
         }
     }
 
