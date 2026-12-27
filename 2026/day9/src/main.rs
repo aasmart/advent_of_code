@@ -340,7 +340,7 @@ fn dfs_pt2(
     }
 }
 
-fn dfs_specualitve(
+fn dfs_speculative(
     pos: Pos,
     dir: &Direction,
     grid: &mut Vec<Vec<Tile>>,
@@ -414,7 +414,7 @@ fn dfs_specualitve(
         let new_dir = follow_tile_in_dir(&dir, new_tile_typ).unwrap();
         if pos
             .move_in_dir_within_grid(new_dir, grid)
-            .map(|new_pos| dfs_specualitve(new_pos.clone(), &new_dir, grid, final_grid, &mut uf))
+            .map(|new_pos| dfs_speculative(new_pos.clone(), &new_dir, grid, final_grid, &mut uf))
             .is_some_and(|v| v)
         {
             pos.index_into_mut(grid).typ = '.';
@@ -512,7 +512,7 @@ fn part_2(grid: &mut Vec<Vec<Tile>>) -> u64 {
                 continue;
             }
 
-            if dfs_specualitve(pos.clone(), dirs[0], grid, &mut final_grid, &mut uf) {
+            if dfs_speculative(pos.clone(), dirs[0], grid, &mut final_grid, &mut uf) {
                 break 'outer;
             }
         }
