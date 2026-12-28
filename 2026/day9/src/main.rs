@@ -107,6 +107,10 @@ fn follow_tile_in_direction(dir: &Direction, tile_typ: char) -> Option<Direction
     }
 }
 
+fn has_connection_in_dir(tile_typ: char, dir: &Direction) -> bool {
+    follow_tile_in_direction(&reverse_direction(dir), tile_typ).is_some()
+}
+
 fn tile_typ_fabricate_time(c: char) -> u64 {
     match c {
         '|' => 2,
@@ -260,10 +264,14 @@ fn get_connecting_neighbor_positions(tile_typ: char, pos: &Pos, grid: &[Vec<Tile
     ALL_DIRS
         .iter()
         .filter_map(|dir| {
-            pos.move_in_dir_within_grid(*dir, grid).filter(|pos| {
-                follow_tile_in_direction(&reverse_direction(dir), tile_typ).is_some()
-                    && follow_tile_in_direction(dir, pos.index_into(grid).typ).is_some()
-            })
+            pos.move_in_dir_within_grid(*dir, grid)
+                .filter(|neighbor_pos| {
+                    has_connection_in_dir(tile_typ, dir)
+                        && has_connection_in_dir(
+                            neighbor_pos.index_into(grid).typ,
+                            &reverse_direction(dir),
+                        )
+                })
         })
         .collect()
 }
@@ -279,20 +287,22 @@ fn get_connecting_neighbor_positions(tile_typ: char, pos: &Pos, grid: &[Vec<Tile
  * If this function returns false, then based on the grid, it forced the creation of a cycle,
  * or there was no candidate tile for a position. In other words, the input is bad
  *
- * Also a returns a list of positions that were mutated by calling this function
+ * updated_positions maintains a list of positions that were mutated by this backtracking
+ * call
  */
 fn fill_valid_tiles(
     pos: &Pos,
     grid: &mut [Vec<Tile>],
     uf: &mut UnionFind,
     max_depth: usize,
-) -> (bool, Vec<Pos>) {
+    updated_positions: &mut Vec<Pos>,
+) -> bool {
     if max_depth == 0 {
-        return (true, vec![]);
+        return true;
     }
 
     if !is_empty(pos.index_into(grid)) {
-        return (true, vec![]);
+        return true;
     }
 
     // possible tiles is an upperbound on what tiles can be placed on this given positions
@@ -347,17 +357,22 @@ fn fill_valid_tiles(
                 .filter_map(|dir| pos.move_in_dir_within_grid(*dir, grid))
                 .collect();
 
-            let (ok, modified_positions) = valid_neighbor_positions
-                .iter()
-                .map(|neighbor_pos| fill_valid_tiles(neighbor_pos, grid, &mut uf, max_depth - 1))
-                .reduce(|(acc_ok, mut acc_modified_pos), (ok, modified)| {
-                    acc_modified_pos.extend(modified);
-                    (acc_ok && ok, acc_modified_pos)
-                })
-                .unwrap();
+            // store the size of updated_positions beforehand so we know
+            // what the recursive calls changed
+
+            let checkpoint = updated_positions.len();
+            let ok = valid_neighbor_positions.iter().all(|neighbor_pos| {
+                fill_valid_tiles(
+                    neighbor_pos,
+                    grid,
+                    &mut uf,
+                    max_depth - 1,
+                    updated_positions,
+                )
+            });
 
             // revert any changes made by this backtrack
-            modified_positions.iter().for_each(|pos| {
+            updated_positions.drain(checkpoint..).for_each(|pos| {
                 pos.index_into_mut(grid).typ = '.';
             });
 
@@ -383,21 +398,16 @@ fn fill_valid_tiles(
             .iter()
             .filter_map(|dir| pos.move_in_dir_within_grid(*dir, grid))
             .collect();
-        let (ok, mut modified) = valid_dirs
-            .iter()
-            .map(|neighbor_pos| fill_valid_tiles(neighbor_pos, grid, uf, max_depth))
-            .reduce(|(acc_ok, mut acc_modified_pos), (ok, modified)| {
-                acc_modified_pos.extend(modified);
-                (acc_ok && ok, acc_modified_pos)
-            })
-            .unwrap();
+        let ok = valid_dirs.iter().all(|neighbor_pos| {
+            fill_valid_tiles(neighbor_pos, grid, uf, max_depth, updated_positions)
+        });
 
-        modified.push(pos.clone());
+        updated_positions.push(pos.clone());
 
-        (ok, modified)
+        ok
     } else {
         pos.index_into_mut(grid).typ = '.';
-        (!possible_tiles.is_empty(), vec![])
+        !possible_tiles.is_empty()
     }
 }
 
@@ -524,10 +534,11 @@ fn part_2(grid: &mut Vec<Vec<Tile>>) -> u64 {
     //
     // this step is crucial to greatly cut down on the set of states the closed-loop backtracking
     // needs to explore.
+    let mut changed_tiles: Vec<Pos> = vec![];
     for row_idx in 0..grid.len() {
         for col_idx in 0..grid_width {
             let pos = Pos { row_idx, col_idx };
-            fill_valid_tiles(&pos, grid, &mut uf, 2);
+            fill_valid_tiles(&pos, grid, &mut uf, 2, &mut changed_tiles);
         }
     }
 
