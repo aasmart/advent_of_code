@@ -107,7 +107,7 @@ fn follow_tile_in_direction(dir: &Direction, tile_typ: char) -> Option<Direction
     }
 }
 
-fn has_connection_in_dir(tile_typ: char, dir: &Direction) -> bool {
+fn has_connection_in_direction(tile_typ: char, dir: &Direction) -> bool {
     follow_tile_in_direction(&reverse_direction(dir), tile_typ).is_some()
 }
 
@@ -140,36 +140,45 @@ fn compute_total_fabrication_time(grid: &[Vec<Tile>]) -> u64 {
  * Determines the set of all tiles that could occupy a given position based
  * on the current state of the grid.
  *
- * A tile is a candidate if it connects to all its neighbors, where empty
- * neighbors are considered valid connections
+ * A tile is a candidate if it connects to all its neighbors that have available
+ * connections to the given position. If there are less than two available connections,
+ * a candidate can freely connect to empty spaces
  *
  * Thus, only one candidate exists in the following cases:
  * 1. two neighbors do not have connections to this position
  * 2. two neighbors have connections to this positions
  */
 fn get_tile_candidates_for_pos(pos: &Pos, grid: &[Vec<Tile>]) -> Vec<char> {
+    // expresses the candidate requirement in a different way than the header.
+
     MOVEMENT_TILES
         .iter()
         .cloned()
         .filter(|tile_typ_candidate| {
-            ALL_DIRS.iter().all(|dir| {
-                let neighbor = pos.move_in_dir_within_grid(*dir, grid);
-                if follow_tile_in_direction(&reverse_direction(dir), *tile_typ_candidate).is_some()
-                {
+            ALL_DIRS.iter().all(|dir_relative_to_candidate| {
+                let neighbor = pos.move_in_dir_within_grid(*dir_relative_to_candidate, grid);
+                if has_connection_in_direction(*tile_typ_candidate, dir_relative_to_candidate) {
+                    // the neighbor should connect to the candidate,
+                    // or be empty
                     neighbor.is_some_and(|neighbor_pos| {
                         let neighbor_tile = neighbor_pos.index_into(grid);
                         is_empty(neighbor_tile)
-                            || follow_tile_in_direction(dir, neighbor_tile.typ).is_some()
+                            || has_connection_in_direction(
+                                neighbor_tile.typ,
+                                &reverse_direction(dir_relative_to_candidate),
+                            )
                     })
                 } else {
+                    // neighbor should not connect to the candidate
                     neighbor.is_none_or(|neighbor_pos| {
                         let neighbor_tile = neighbor_pos.index_into(grid);
-                        follow_tile_in_direction(dir, neighbor_tile.typ).is_none()
+                        !has_connection_in_direction(
+                            neighbor_tile.typ,
+                            &reverse_direction(dir_relative_to_candidate),
+                        )
                     })
                 }
             })
-
-            // F
         })
         .collect()
 }
@@ -266,8 +275,8 @@ fn get_connecting_neighbor_positions(tile_typ: char, pos: &Pos, grid: &[Vec<Tile
         .filter_map(|dir| {
             pos.move_in_dir_within_grid(*dir, grid)
                 .filter(|neighbor_pos| {
-                    has_connection_in_dir(tile_typ, dir)
-                        && has_connection_in_dir(
+                    has_connection_in_direction(tile_typ, dir)
+                        && has_connection_in_direction(
                             neighbor_pos.index_into(grid).typ,
                             &reverse_direction(dir),
                         )
