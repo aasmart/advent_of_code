@@ -169,19 +169,22 @@ impl Interval {
     }
 }
 
-// me when I use a logn data structure, but do an O(n) insert
-fn interval_set_insert(set: &mut BTreeSet<Interval>, interval: Interval) {
-    let to_merge: Vec<_> = set.extract_if(.., |int| int.can_merge(&interval)).collect();
-    let merged_interval = to_merge
-        .iter()
-        .fold(interval, |acc, curr_interval| acc.merge(curr_interval));
-    set.insert(merged_interval);
+fn interval_set_insert(set: &mut Vec<Interval>, interval: Interval) {
+    if let Some(last) = set.last()
+        && last.can_merge(&interval)
+    {
+        let last = set.pop().unwrap();
+
+        set.push(last.merge(&interval));
+    } else {
+        set.push(interval);
+    }
 }
 
 fn part_2(input: &str, target: IntType) -> usize {
     let instruction_re = Regex::new(r"^acc = (\S+) (\+|-) (\S*)(?: if acc (<|>) (\S+))?$").unwrap();
-    let mut intervals: BTreeSet<Interval> = BTreeSet::new();
-    intervals.insert(Interval::unit(target));
+    let mut intervals: Vec<Interval> = Vec::new();
+    intervals.push(Interval::unit(target));
 
     input
         .lines()
@@ -208,10 +211,9 @@ fn part_2(input: &str, target: IntType) -> usize {
         })
         .rev()
         .fold(intervals, |acc, instr| {
-            println!("{:?}", instr);
-            println!("{:?}", acc.len());
-            let mut next_set: BTreeSet<Interval> = BTreeSet::new();
-            acc.iter()
+            let mut next_set: Vec<Interval> = Vec::new();
+            let mut intervals = acc
+                .iter()
                 .flat_map(|target_interval| match &instr {
                     Instruction::Add(n) => vec![target_interval.add(-n)],
                     Instruction::Sub(n) => vec![target_interval.subtract_from(*n)],
@@ -252,9 +254,13 @@ fn part_2(input: &str, target: IntType) -> usize {
                         res
                     }
                 })
-                .for_each(|int| {
-                    interval_set_insert(&mut next_set, int);
-                });
+                .collect::<Vec<_>>();
+
+            intervals.sort();
+
+            intervals.into_iter().for_each(|int| {
+                interval_set_insert(&mut next_set, int);
+            });
 
             next_set
         })
