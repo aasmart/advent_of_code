@@ -18,7 +18,6 @@ enum Operation {
     AtPos(Pos),
     Offset(Pos, String),
     Between(String, String),
-    ReverseBetween(String, String),
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -60,21 +59,10 @@ fn part1(input: &str, solve_for: &str) {
                 },
                 b.to_string(),
             );
-            let get_b_from_a_op = Operation::Offset(
-                Pos {
-                    x: -x.parse::<i32>().unwrap(),
-                    y: -y.parse::<i32>().unwrap(),
-                },
-                a.to_string(),
-            );
 
             adjlist.entry(b.to_string()).or_default().push(Edge {
                 to: a.to_string(),
                 operation: get_a_from_b_op,
-            });
-            adjlist.entry(a.to_string()).or_default().push(Edge {
-                to: b.to_string(),
-                operation: get_b_from_a_op,
             });
         });
 
@@ -83,42 +71,15 @@ fn part1(input: &str, solve_for: &str) {
         .map(|c| c.extract())
         .for_each(|(_, [midpoint, a, b])| {
             let midpoint_op = Operation::Between(a.to_string(), b.to_string());
-            let midpoint_to_a = Operation::ReverseBetween(b.to_string(), midpoint.to_string());
-            let midpoint_to_b = Operation::ReverseBetween(a.to_string(), midpoint.to_string());
 
-            adjlist.entry(a.to_string()).or_default().extend(vec![
-                Edge {
-                    to: midpoint.to_string(),
-                    operation: midpoint_op.clone(),
-                },
-                Edge {
-                    to: b.to_string(),
-                    operation: midpoint_to_b.clone(),
-                },
-            ]);
-            adjlist.entry(b.to_string()).or_default().extend(vec![
-                Edge {
-                    to: midpoint.to_string(),
-                    operation: midpoint_op,
-                },
-                Edge {
-                    to: a.to_string(),
-                    operation: midpoint_to_a.clone(),
-                },
-            ]);
-            adjlist
-                .entry(midpoint.to_string())
-                .or_default()
-                .extend(vec![
-                    Edge {
-                        to: a.to_string(),
-                        operation: midpoint_to_a,
-                    },
-                    Edge {
-                        to: b.to_string(),
-                        operation: midpoint_to_b,
-                    },
-                ]);
+            adjlist.entry(a.to_string()).or_default().extend(vec![Edge {
+                to: midpoint.to_string(),
+                operation: midpoint_op.clone(),
+            }]);
+            adjlist.entry(b.to_string()).or_default().extend(vec![Edge {
+                to: midpoint.to_string(),
+                operation: midpoint_op,
+            }]);
         });
 
     let mut locations: HashMap<String, Pos> = HashMap::new();
@@ -147,14 +108,6 @@ fn part1(input: &str, solve_for: &str) {
                         y: (pos1.y + pos2.y) / 2,
                     }
                 }
-                Operation::ReverseBetween(other, midpoint) => {
-                    let midpoint_pos = &locations[midpoint];
-                    let other_pos = &locations[other];
-                    Pos {
-                        x: 2 * midpoint_pos.x - other_pos.x,
-                        y: 2 * midpoint_pos.y - other_pos.y,
-                    }
-                }
             },
         );
 
@@ -171,7 +124,7 @@ fn part1(input: &str, solve_for: &str) {
                 let is_computable = match &neighbor.operation {
                     Operation::AtPos(_) => panic!("how?"),
                     Operation::Offset(_, from) => locations.contains_key(from),
-                    Operation::Between(a, b) | Operation::ReverseBetween(a, b) => {
+                    Operation::Between(a, b) => {
                         locations.contains_key(a) && locations.contains_key(b)
                     }
                 };
