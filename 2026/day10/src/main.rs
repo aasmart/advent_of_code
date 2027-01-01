@@ -280,6 +280,6 @@ fn main() {
         })
         .collect::<Vec<_>>();
 
-    // println!("{}", part_1(&mut grids));
-    println!("{}", part_2(&mut grids));
+    println!("part 1: {}", part_1(&mut grids.clone()));
+    println!("part2: {}", part_2(&mut grids));
 }
