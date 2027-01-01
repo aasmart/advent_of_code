@@ -245,7 +245,6 @@ fn expansion(
     }
 
     let curr_room = rooms.get(&room_name).unwrap();
-
     let entrance_positions = get_entrypoints(&curr_room.recursive);
     let mut entrances_to_exits: HashMap<Side, Vec<(Side, usize)>> = HashMap::new();
 
@@ -266,109 +265,66 @@ fn expansion(
             side,
         }) = search.pop()
         {
-            // Big D's algorithm doesn't revisit already visited things, so
-            // we need to check that first (once a node is visited, we've reached it
-            // in the shortest possible length)
-            //
-            // two adjacent sides of a givevn position share the same node informatino,
-            // and I just encode that in this disgusting way
-            //
-            // Essentially, a standalone room has 4 nodes due to having 4 sides
-            //
-            // Ideally, the update parts maintain that these two sides are equal
-            let entry = table
-                .entry((pos.clone(), side.clone()))
-                .or_insert((u64::MAX, false));
+            let visited = std::mem::replace(
+                &mut table
+                    .entry((pos.clone(), side.clone()))
+                    .or_insert((u64::MAX, false))
+                    .1,
+                true,
+            );
 
-            if entry.1 {
+            if visited {
                 return;
             }
 
-            entry.1 = true;
-
-            let adjacent_side = side.opposite();
-            let adjacent_dir = match adjacent_side {
-                Side::Bottom => NORTH,
-                Side::Top => SOUTH,
-                Side::Left => EAST,
-                Side::Right => WEST,
-            };
-            let adjacent_side_pos = pos.move_in_dir_within_grid(adjacent_dir, &curr_room.recursive);
-            if let Some(adjacent_side_pos) = adjacent_side_pos.clone() {
-                let adjacent_entry = table
-                    .entry((adjacent_side_pos.clone(), adjacent_side.clone()))
-                    .or_insert((u64::MAX, false));
-
-                adjacent_entry.1 = true;
-            }
-
-            // These next two disgusting iterator chains essentially get all reachable sides/positions
-            // for a given position (there's two due to how I've encoded the edges a node represents)
-            let adjacent_side_paths = adjacent_side_pos
-                .map(|neighbor_pos| -> Vec<(Side, usize, Pos)> {
-                    get_traversed_room(
-                        curr_room,
-                        &neighbor_pos,
-                        num_remaining_expansions,
-                        rooms,
-                        memo,
-                    )
-                    .entrance_side_to_exit
-                    .get(&adjacent_side)
-                    .unwrap_or(&vec![])
-                    .iter()
-                    .cloned()
-                    .map(|(side, length)| (side, length, neighbor_pos.clone()))
-                    .collect()
-                })
-                .unwrap_or(vec![]);
-
             get_traversed_room(curr_room, &pos, num_remaining_expansions, rooms, memo)
-                .entrance_side_to_exit[&side]
+                .entrance_side_to_exit
+                .get(&side)
+                .unwrap_or(&Vec::new())
                 .iter()
-                .cloned()
-                .map(|(side, length)| (side, length, pos.clone()))
-                .chain(adjacent_side_paths)
-                .for_each(|(neighbor_side, length_to_neighbor, pos)| {
-                    let cost_to_neighbor = curr_path_cost + (length_to_neighbor as u64);
+                .for_each(|(edge_side, edge_length_to_neighbor)| {
+                    let cost_to_neighbor = curr_path_cost + (*edge_length_to_neighbor as u64);
 
-                    let neighbor_entry = table
-                        .entry((pos.clone(), neighbor_side.clone()))
-                        .or_insert((u64::MAX, false));
-
-                    // only update neighbor if the path we're proposing is actually better
-                    if neighbor_entry.1 || cost_to_neighbor >= neighbor_entry.0 {
-                        return;
-                    }
-
-                    neighbor_entry.0 = cost_to_neighbor;
-
-                    // get adjacent guy in sync
-                    let neighbor_adjacent_side = neighbor_side.opposite();
-                    let neighbor_adjacent_dir = match neighbor_adjacent_side {
+                    // The "adjacent" side is essentially the entrance on the side
+                    // adjacent to another
+                    //
+                    // For example, for AB, if I'm currently on the left side of A (side), and one of my edges is to the
+                    // right side of A (edge_side), then the adjacent side is the left side of B
+                    let edge_adjacent_side = edge_side.opposite();
+                    let edge_adjacent_dir = match edge_adjacent_side {
                         Side::Bottom => NORTH,
                         Side::Top => SOUTH,
                         Side::Left => EAST,
                         Side::Right => WEST,
                     };
-                    if let Some(neighbor_adjacent_side_pos) =
-                        pos.move_in_dir_within_grid(neighbor_adjacent_dir, &curr_room.recursive)
-                    {
-                        let neighbor_adjacent_entry = table
-                            .entry((
-                                neighbor_adjacent_side_pos.clone(),
-                                neighbor_adjacent_side.clone(),
-                            ))
-                            .or_insert((cost_to_neighbor, false));
 
-                        neighbor_adjacent_entry.0 = cost_to_neighbor;
+                    // Extract the position and side we want to actually use, because
+                    // not all sides have an adjacent side. For example, if I'm on the
+                    // right side of C in "ABC". In such a case, we just use the "right
+                    // side of C" as the position and side
+                    let (next_pos, next_side) = if let Some(next_pos) =
+                        pos.move_in_dir_within_grid(edge_adjacent_dir, &curr_room.recursive)
+                    {
+                        (next_pos, edge_adjacent_side)
+                    } else {
+                        (pos.clone(), edge_side.to_owned())
+                    };
+
+                    // only consider this a candidate if we reach it in a bette cost,
+                    // and it's not already visited
+                    let next_entry = table
+                        .entry((next_pos.clone(), next_side.clone()))
+                        .or_insert((u64::MAX, false));
+                    if next_entry.1 || cost_to_neighbor >= next_entry.0 {
+                        return;
                     }
+                    next_entry.0 = cost_to_neighbor;
 
                     // if we've reached this point, then we would possibly like to explore this state
                     search.push(SearchState {
                         cost: cost_to_neighbor,
-                        pos,
-                        side: neighbor_side,
+                        pos: next_pos,
+                        side: next_side,
                     })
                 });
         }
@@ -470,9 +426,9 @@ fn main() {
         })
         .collect::<HashMap<char, Room>>();
 
-    let depth = 8;
+    let num_expansions = 8;
     let mut memo: HashMap<(char, u32), TraversedRoom> = HashMap::new();
-    expansion('T', depth, &rooms, &mut memo);
+    expansion('T', num_expansions, &rooms, &mut memo);
 
     // subtract by one here since the computations include the starting tile in the
     // path length, but the problem wants the answer to exclude it.
@@ -480,7 +436,7 @@ fn main() {
     // it was just simpler to do it this way
     println!(
         "{:?}",
-        memo[&('T', depth)].entrance_side_to_exit[&Side::Left]
+        memo[&('T', num_expansions)].entrance_side_to_exit[&Side::Left]
             .iter()
             .filter_map(|(side, length)| (*side == Side::Right).then_some(length - 1))
             .next()
