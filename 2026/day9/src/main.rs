@@ -584,8 +584,6 @@ fn part_2(grid: &mut Vec<Vec<Tile>>) -> u64 {
         .collect::<Vec<String>>()
         .join("\n");
 
-    println!("{}", grid_view);
-
     compute_total_fabrication_time(grid)
 }
 
@@ -601,7 +599,7 @@ fn main() {
         .map(|line| line.chars().map(|c| Tile { typ: c }).collect::<Vec<_>>())
         .collect::<Vec<Vec<Tile>>>();
 
-    // println!("{}", part_1(&mut grid));
+    println!("part 1: {}", part_1(&mut grid.clone()));
 
-    println!("printing cost: {}", part_2(&mut grid));
+    println!("part 2: {}", part_2(&mut grid));
 }
