@@ -1,4 +1,8 @@
-use std::{collections::HashSet, hash::Hash, ops::Rem};
+use std::{
+    collections::{HashSet, VecDeque},
+    hash::Hash,
+    ops::Rem,
+};
 
 use itertools::Itertools;
 use regex::Regex;
@@ -46,8 +50,8 @@ fn find_reachable_nums(
 ) {
     let mut reachable_nums: HashSet<i32> = HashSet::new();
 
-    let mut dfs = vec![(0, String::from("0"))];
-    while let Some((depth, next)) = dfs.pop() {
+    let mut bfs = VecDeque::from(vec![(0, String::from("0"))]);
+    while let Some((depth, next)) = bfs.pop_front() {
         if max_depth.is_some_and(|max_depth| depth >= max_depth) {
             continue;
         }
@@ -95,8 +99,11 @@ fn find_reachable_nums(
             .filter(|s| !reachable_nums.contains(&s.parse::<i32>().unwrap()))
             .collect();
 
+        // BUG: I missed that the second filter was clearing out the same n, but at a lower depth,
+        // causing wrong answers for part 1. Changed it to a bfs to resolve this issue
+
         reachable_nums.extend(new_nums.iter().map(|s| s.parse::<i32>().unwrap()));
-        dfs.extend(new_nums.into_iter().map(|s| (depth + 1, s)));
+        bfs.extend(new_nums.into_iter().map(|s| (depth + 1, s)));
     }
 
     println!("{}", reachable_nums.iter().sum::<i32>())
@@ -105,7 +112,7 @@ fn find_reachable_nums(
 fn main() {
     let input = std::io::stdin().lines().map(|s| s.unwrap()).join("");
     let buttons = parse_buttons(input.as_str());
-    // part_1(&input);
+
     find_reachable_nums(&buttons, Some(3), None);
     find_reachable_nums(&buttons, None, Some(4));
 }
