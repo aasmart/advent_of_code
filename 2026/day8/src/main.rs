@@ -59,7 +59,7 @@ fn calc_passcode(seed: &str, start: usize, len: usize) -> String {
     str
 }
 
-fn part_2(input: &str) {
+fn part_2(input: &str, start_offset: usize) {
     let re = Regex::new(r"Seed: (\S+)\sPassword start: (\d+)\sPassword length: (\d+)").unwrap();
 
     let (seed, start, length) = re
@@ -75,7 +75,7 @@ fn part_2(input: &str) {
         .next()
         .unwrap();
 
-    println!("{}", calc_passcode(seed, start, length));
+    println!("{}", calc_passcode(seed, start + start_offset, length));
 }
 
 fn main() {
@@ -85,6 +85,6 @@ fn main() {
         .collect::<Vec<_>>()
         .join("\n");
 
-    // part_1(&input);
-    part_2(&input);
+    part_2(&input, 0);
+    part_2(&input, 100000000000000);
 }
